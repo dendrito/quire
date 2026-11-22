@@ -1990,6 +1990,7 @@ const TASKS = {
       if (O.kind === 'hand') {
         box.innerHTML = htrPanelHTML(O);
         $('#hR', P).onchange = e => { O.reader = e.target.value; save(); fill(); };
+        $('#hAb', P).onchange = e => { O.abbr = e.target.value; save(); };
         $('#hImp', P).onclick = () => $('#hFile', P).click();
         $('#hFile', P).onchange = async e => { try { const ids = await htrImport([...e.target.files]); if (ids.length) { O.reader = ids[0]; save(); } toast(`Added ${plural(ids.length, 'reader')}`); } catch (er) { toast(String(er.message || er), 6000); } fill(); };
         return;
@@ -10072,6 +10073,7 @@ function htrPanelHTML(O) {
   return `<div class="field"><label for="hR">Reader</label><select id="hR" class="inp"><option value="auto"${O.reader === 'auto' ? ' selected' : ''}>Automatic: pick the best handwriting reader for this page</option>${rs.map(x => `<option value="${esc(x.id)}"${x.id === O.reader ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select></div>
     <p class="hint" style="margin:0">${esc(r.about)}${r.langs ? ` <span class="muted">Languages: ${esc(r.langs)}.</span>` : ''}${r.doi ? ` <a href="https://doi.org/${esc(r.doi)}" target="_blank" rel="noopener">${esc(r.short)}</a>, free (${esc(r.lic || 'CC BY')}).` : ''}</p>
     <p class="muted small" style="margin:.3em 0">${have ? 'Ready on this device.' : `Downloads about ${r.mb || 16} MB the first time, plus 5 MB for the line finder, then works offline.`} Tested on medieval Portuguese charters (73–82% of characters right) and a 17th-century Inquisition trial (87% with TraPrInq). Check names and numbers.</p>
+    <div class="field"><label for="hAb">Abbreviations</label><select id="hAb" class="inp"><option value="br">Write out, added letters in [ ]: d[i]ta, q[ue], s[enh]or</option><option value="keep"${O.abbr === 'keep' ? ' selected' : ''}>Keep as written: dta, q̄, sor</option></select></div>
     <button type="button" class="btn sm" id="hImp">${svg('plus')}Add a reader file…</button><input type="file" id="hFile" accept=".onnx,.json" multiple hidden>`;
 }
 // Automatic: each candidate reader reads the same few lines and the one most sure of itself reads the pages. Candidates are
@@ -10099,6 +10101,7 @@ async function htrGo(P, d, O, ui) {
     let done = 0;
     for (const i of idx) {
       const res = await htrPage(d, i, rid, (n, of) => { msg(`Page ${i + 1}: line ${n + 1} of ${of}…`); bar.firstChild.style.width = ((done + n / of) / idx.length * 100) + '%'; });
+      if (O.abbr !== 'keep') { for (const w of res.words) w.text = htrAbbrWord(w.text); res.lines = res.lines.map(htrAbbrLine); }
       results.push(res); done++; bar.firstChild.style.width = (done / idx.length * 100) + '%';
     }
   } catch (e) { console.error(e); stop('Handwriting recognition failed: ' + (e && e.message || e)); return; }
@@ -10259,6 +10262,55 @@ async function rotateLazy(d, idx, delta, label) {
   d.bytes = out; pdfAppendDone(d, base);
   await reloadDoc(d); toast(label); return true;
 }
+
+/* ================= handwriting: abbreviations written out ================= */
+// Early modern Portuguese abbreviations (the Inquisition, notaries, parish books) written out the way editors do:
+// the letters the scribe wrote stay, the letters supplied go in [ ], so "dta" shows as "d[i]ta" and "q̄" as "q[ue]".
+// The readers flatten superscripts (d.ta comes out "dta"), so the forms below are the flattened ones. Keys are
+// lower case with i/j, u/v and y/i merged; outside the brackets each letter stands for one letter the scribe wrote.
+// Forms starting xp (chi-rho) replace the x and p: xpo is "[Christ]o".
+const HTR_ABBR = 'agto=ag[os]to;anta=ant[oni]a;anto=anto[nio];arcebpado=arceb[is]pado;arcebpo=arceb[is]po;bpado=b[is]pado;bpo=b[is]po;bpos=b[is]pos;capm=cap[ita]m;cappm=capp[ita]m;dezbro=dez[em]bro;dezro=dez[emb]ro;domos=dom[ing]os;dro=d[inhei]ro;drs=d[inhei]r[o]s;ds=d[eu]s;dta=d[i]ta;dtas=d[i]tas;dto=d[i]to;dtor=d[ou]tor;dtores=d[ou]tores;dtos=d[i]tos;escam=esc[riu]am;escrao=escr[iu]ao;exma=ex[cellentissi]ma;exmo=ex[cellentissi]mo;fca=f[rancis]ca;fco=f[rancis]co;feuro=fev[erei]ro;fra=f[ei]ra;fras=f[ei]ras;frca=fr[ancis]ca;frco=fr[ancis]co;frega=freg[uesi]a;fregas=freg[uesi]as;fregia=freg[ues]ia;frs=f[e]r[nande]s;frz=f[e]r[nande]z;fz=f[ernande]z;gde=g[uar]de;gllz=g[onça]ll[ue]z;gls=g[onça]l[ue]s;glus=g[onça]lv[e]s;gluz=g[onça]lv[e]z;glz=g[onça]l[ue]z;ianro=jan[ei]ro;igra=igr[ej]a;ihs=jh[esu]s;ihu=jh[es]u;ihus=jh[es]us;illes=ill[ustr]es;illma=ill[ustrissi]ma;illmo=ill[ustrissi]mo;illmos=ill[ustrissi]mos;inqam=inq[uisiç]am;inqao=inq[uisiç]ao;inqdor=inq[uisi]dor;inqdores=inq[uisi]dores;inqor=inq[uisid]or;inqores=inq[uisid]ores;inqres=inq[uisido]res;lcdo=l[i]c[encia]do;ldo=l[icencia]do;lxa=l[i]x[bo]a;magde=mag[esta]de;mage=mage[stade];mce=m[er]ce;mces=m[er]ces;mco=m[ar]co;migl=mig[ue]l;mta=m[ui]ta;mtas=m[ui]tas;mto=m[ui]to;mtos=m[ui]tos;necesso=necess[ari]o;necro=nec[essa]r[i]o;negco=neg[o]c[i]o;notro=not[a]r[i]o;noubro=nov[em]bro;nouro=nov[emb]ro;nsa=n[os]sa;nsas=n[os]sas;nso=n[os]so;nsos=n[os]sos;offo=off[ici]o;ofo=of[fici]o;outbro=out[u]bro;pa=p[esso]a;pas=p[esso]as;porq=porq[ue];porqto=porq[uan]to;pq=p[or]q[ue];pqto=p[or]q[uan]to;pque=p[or]que;pr=p[o]r;primra=prim[ei]ra;primro=prim[ei]ro;prmra=pr[i]m[ei]ra;prmro=pr[i]m[ei]ro;procdor=proc[ura]dor;procdores=proc[ura]dores;procor=proc[urad]or;procres=proc[urado]res;promor=promo[to]r;psa=p[e]s[so]a;psas=p[e]s[so]as;qdo=q[uan]do;qe=q[u]e;qes=q[ua]es;ql=q[ua]l;qm=q[ue]m;qndo=q[ua]ndo;qr=q[ue]r;qta=q[uan]ta;qtas=q[uan]tas;qto=q[uan]to;qtos=q[uan]tos;rda=r[everen]da;rdo=r[everen]do;rdos=r[everen]dos;rma=r[everendissi]ma;rmo=r[everendissi]mo;rois=ro[dr]i[gue]s;roiz=ro[dr]i[gue]z;rs=r[ei]s;rz=r[odrigue]z;sca=s[an]c[t]a;sco=s[an]c[t]o;segda=seg[un]da;segdas=seg[un]das;segdo=seg[un]do;sego=seg[und]o;setbro=set[em]bro;setro=set[emb]ro;snor=s[e]n[h]or;snores=s[e]n[h]ores;snr=s[e]n[ho]r;snra=s[e]n[ho]ra;sobredta=sobred[i]ta;sobredtas=sobred[i]tas;sobredto=sobred[i]to;sobredtos=sobred[i]tos;sor=s[enh]or;sora=s[enh]ora;sores=s[enh]ores;sr=s[enho]r;sra=s[enho]ra;sras=s[enho]ras;sria=s[enho]ria;srio=s[enho]rio;srs=s[enho]r[e]s;sta=s[an]ta;stas=s[an]tas;stmo=s[an]t[issi]mo;sto=s[an]to;stos=s[an]tos;tbem=t[am]bem;tbm=t[am]b[e]m;testa=test[emunh]a;testas=test[emunh]as;testo=test[emunh]o;testos=test[emunh]os;tpo=t[em]po;tpos=t[em]pos;tta=t[es]t[emunh]a;ttas=t[es]t[emunh]as;umce=v[ossa ]m[er]ce;umces=v[ossas ]m[er]ces;xpa=[christ]ã;xpaa=[christ]aã;xpaam=[christ]aam;xpaas=[christ]aãs;xpam=[christ]am;xpao=[christ]ão;xpaos=[christ]ãos;xpas=[christ]ãs;xpo=[Christ]o;xpos=[Christ]os;xpto=[Chris]to';
+const HTR_ABBR_CAP = 'Dr=D[outo]r;Dres=D[outo]res;Fr=Fr[ei];Ma=Ma[ria];Mel=M[ano]el;Pe=P[adr]e;Pes=P[adr]es;Po=P[edr]o;R=R[eo]';
+let HTR_AB = null;
+function htrAbMap() {
+  if (HTR_AB) return HTR_AB;
+  const m = s => new Map(s.split(';').map(p => p.split('=')));
+  return HTR_AB = { low: m(HTR_ABBR), cap: m(HTR_ABBR_CAP) };
+}
+const htrAbKey = t => t.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/j/g, 'i').replace(/v/g, 'u').replace(/y/g, 'i');
+// One word: the expanded form, or the word unchanged when it is not a known abbreviation
+function htrAbbrWord(w) {
+  const m = w.match(/^([^\p{L}]*)([\p{L}\p{M}]+)([^\p{L}]*)$/u); if (!m) return w;
+  const [, pre, core, post] = m;
+  // letters with the marks that belong to them; an abbreviation stroke (macron, overline, a tilde on a consonant) is dropped when expanded
+  const units = []; for (const ch of core.normalize('NFD')) { if (/\p{M}/u.test(ch) && units.length) units[units.length - 1].marks += ch; else units.push({ b: ch, marks: '' }); }
+  const shown = u => (u.b + u.marks.replace(/[\u0304\u0305]/g, '').replace(/\u0303/g, /[aeiouAEIOU]/.test(u.b) ? '\u0303' : '')).normalize('NFC');
+  const fill = (tpl, us) => { let k = 0, out = ''; for (let j = 0; j < tpl.length; j++) { const c = tpl[j]; if (c === '[') { const e = tpl.indexOf(']', j); out += tpl.slice(j, e + 1); j = e; } else out += us[k] ? shown(us[k++]) : c; } return k === us.length ? out : null; };
+  const up = /\p{Lu}/u.test(units[0].b), cap1 = s => up ? s.replace(/^\[(.)/, (a, c) => '[' + c.toUpperCase()) : s;
+  const M = htrAbMap(), plain = units.map(u => u.b).join(''), key = htrAbKey(core);
+  let r = null, t;
+  if ((t = M.cap.get(plain))) r = fill(t, units);
+  if (!r && (t = M.low.get(key))) r = key.startsWith('xp') ? cap1(fill(t, units.slice(2)) || '') || null : fill(t, units);
+  if (!r && key.length > 2 && key.endsWith('s') && (t = M.low.get(key.slice(0, -1))) && !key.startsWith('xp')) r = fill(t + 's', units);
+  if (r) return pre + r + post;
+  // letter by letter: q with a stroke alone is "que", the p's with strokes are per/pro, ꝟ ver, ꝯ con,
+  // and a stroke over a vowel is a left-out m (before p and b, and at the end) or n
+  if (units.length === 1 && /^[qQ]$/.test(units[0].b) && /[\u0304\u0305\u0303]/.test(units[0].marks)) return pre + units[0].b + '[ue]' + post;
+  let out = '', did = false;
+  units.forEach((u, k) => {
+    const L = { 'ꝑ': 'p[er]', 'Ꝑ': 'P[er]', 'ꝓ': 'p[ro]', 'Ꝓ': 'P[ro]', 'ꝟ': 'v[er]', 'Ꝟ': 'V[er]', 'ꝯ': '[con]', 'Ꝯ': '[Con]' }[u.b];
+    if (L) { out += L; did = true; return; }
+    if (/[aeiouAEIOU]/.test(u.b) && /[\u0304\u0305]/.test(u.marks) || /[eiuEIU]/.test(u.b) && /\u0303/.test(u.marks)) {
+      const nx = units[k + 1], rest = units.slice(k + 1).map(x => x.b).join('');
+      // a stroked a at a word's end (alguās, huā) is the nasal vowel itself, printed alguãs, huã
+      if (/[aA]/.test(u.b) && /^s?$/.test(rest) && k > 0) { out += (u.b + '\u0303').normalize('NFC'); did = true; return; }
+      out += u.b + u.marks.replace(/[\u0304\u0305\u0303]/g, '') + (!nx || /[pbPB]/.test(nx.b) ? '[m]' : '[n]'); did = true; return;
+    }
+    out += (u.b + u.marks).normalize('NFC');
+  });
+  return did ? pre + out.normalize('NFC') + post : w;
+}
+const htrAbbrLine = s => s.split(/(\s+)/).map(p => /\S/.test(p) ? htrAbbrWord(p) : p).join('');
 
 /* ================= signature ================= */
 async function signatureDialog() {
