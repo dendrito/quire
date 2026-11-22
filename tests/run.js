@@ -1,6 +1,6 @@
 // Quire's automatic tests. Each one drives the real app in headless Chromium and checks the result with independent
 // tools: veraPDF for PDF/A and PDF/UA, poppler's pdftotext for OCR and redaction, python-docx and openpyxl for Word
-// and Excel. Run from this folder:  node run.js [name ...]     (names: signatures pdfa pdfua ocr excel word pptx protect compare bigfile bigfile_edit redaction htr htr_inquisition editions memory scanner)
+// and Excel. Run from this folder:  node run.js [name ...]     (names: signatures pdfa pdfua ocr excel word pptx protect compare bigfile bigfile_edit redaction htr htr_inquisition editions memory scanner abbr)
 // Needs: npm install, python3 fixtures/make.py, pip install python-docx openpyxl, poppler-utils, and veraPDF on
 // VERAPDF (a command) for the PDF/A and PDF/UA tests.
 const fs = require('fs'), path = require('path'), { execFileSync, spawnSync } = require('child_process');
@@ -439,6 +439,19 @@ TESTS.memory = async () => {
   check('undo: copies kept under the memory cap (at least 3 steps)', r.undo === 3, `${r.undo} steps`);
   check('pdf.js reads files in its own thread', r.worker);
   await p.context().close();
+};
+
+// --- Abbreviations written out with the added letters in [ ] (what the handwriting panel does by default)
+TESTS.abbr = async () => {
+  const p = await H.open();
+  const cases = [['q\u0304', 'q[ue]'], ['dta', 'd[i]ta'], ['Dtas', 'D[i]tas'], ['sor', 's[enh]or'], ['Sores', 'S[enh]ores'], ['mto.', 'm[ui]to.'],
+    ['xpa\u00f5', '[christ]a\u00f5'], ['Jhu\u0305', 'Jh[es]u'], ['Roi\u0305z', 'Ro[dr]i[gue]z'], ['vo\u0304tade', 'vo[n]tade'], ['co\u0304', 'co[m]'],
+    ['algua\u0304s', 'algu\u00e3s'], ['\ua75fdadra', 'v[er]dadra'], ['R.', 'R[eo].'], ['do', 'do'], ['contra', 'contra'], ['pessoa', 'pessoa']];
+  const got = await p.evaluate(c => c.map(([w]) => htrAbbrWord(w)), cases);
+  cases.forEach(([w, want], k) => check(`${w.normalize('NFC')} written out as ${want}`, got[k] === want, got[k]));
+  const line = await p.evaluate(() => htrAbbrLine('em q\u0304 pos sua ma\u00f5 na dta lei'));
+  check('choice in the handwriting panel', await p.evaluate(async () => { await htrLoad(); return /id="hAb"/.test(htrPanelHTML({ reader: 'auto' })); }));
+  check('a whole line', line === 'em q[ue] pos sua ma\u00f5 na d[i]ta lei', line);
 };
 
 (async () => {
