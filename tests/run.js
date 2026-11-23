@@ -1,6 +1,6 @@
 // Quire's automatic tests. Each one drives the real app in headless Chromium and checks the result with independent
 // tools: veraPDF for PDF/A and PDF/UA, poppler's pdftotext for OCR and redaction, python-docx and openpyxl for Word
-// and Excel. Run from this folder:  node run.js [name ...]     (names: signatures pdfa pdfua ocr excel word pptx protect compare bigfile bigfile_edit redaction htr htr_inquisition abbr)
+// and Excel. Run from this folder:  node run.js [name ...]     (names: signatures pdfa pdfua ocr excel word pptx protect compare bigfile bigfile_edit redaction htr htr_inquisition abbr htr_train)
 // Needs: npm install, python3 fixtures/make.py, pip install python-docx openpyxl, poppler-utils, and veraPDF on
 // VERAPDF (a command) for the PDF/A and PDF/UA tests.
 const fs = require('fs'), path = require('path'), { execFileSync, spawnSync } = require('child_process');
@@ -313,6 +313,29 @@ TESTS.htr_inquisition = async () => {
     const cer = lev(G, T) / T.length * 100;
     check(`${f}: character error rate at most ${INQ_MAX}%`, cer <= INQ_MAX, `${cer.toFixed(1)}% in ${((Date.now() - t0) / 1000).toFixed(0)} s`);
   }
+};
+
+// --- Correct for training: lines keep their place on the page; the export is page images plus PAGE XML
+TESTS.htr_train = async () => {
+  const pages = fs.existsSync(INQ) ? fs.readdirSync(INQ).filter(f => /\.pdf$/.test(f)).sort() : [];
+  if (!pages.length) { check('Inquisition test page present', false); return; }
+  const p = await H.open(); check('TraPrInq reader available', await H.htrPreload(p, 'traprinq'));
+  await H.load(p, path.join(INQ, pages[0]));
+  const r = await p.evaluate(async () => {
+    const d = cur(); const res = await htrPage(d, 0, 'traprinq'); htrTrainKeep(d, [res], 'traprinq');
+    const pg = d.htrTrain.pages[0]; pg.lines[0].fixed = 'Corrigida \u0026 <certa>'; pg.lines[1].fixed = '';
+    const xml = htrTrainPage(pg, 'x.jpg'); const doc = new DOMParser().parseFromString(xml, 'application/xml');
+    const tl = [...doc.getElementsByTagName('TextLine')];
+    const inside = tl.every(t => t.getElementsByTagName('Baseline')[0].getAttribute('points').split(' ').every(q => { const [a, b] = q.split(',').map(Number); return a >= 0 && b >= 0 && a < pg.W && b < pg.H; }));
+    const open = htrTrainOpen(d); await new Promise(z => setTimeout(z, 1500)); const rows = document.querySelectorAll('.htt .ln').length, strips = document.querySelectorAll('.htt .ln canvas').length; $('#dlg').close();
+    return { lines: res.lines.length, geo: res.geo.length, kept: tl.length, parse: !doc.getElementsByTagName('parsererror').length, first: tl[0] && tl[0].textContent, inside, rows, strips };
+  });
+  check('every line keeps its place on the page', r.geo === r.lines && r.lines > 5, `${r.geo} of ${r.lines}`);
+  check('PAGE XML is well formed', r.parse);
+  check('an emptied line is left out', r.kept === r.lines - 1, `${r.kept}`);
+  check('corrections are written, escaped', r.first === 'Corrigida & <certa>', r.first);
+  check('baselines fall inside the page image', r.inside);
+  check('the view shows every line with its picture', r.rows === r.lines && r.strips === r.lines, `${r.rows} rows, ${r.strips} pictures`);
 };
 
 // --- Abbreviations written out with the added letters in [ ] (what the handwriting panel does by default)

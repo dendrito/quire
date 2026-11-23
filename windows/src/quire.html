@@ -404,6 +404,14 @@ dialog h2{margin:0 0 14px;font:600 17px var(--f-ui);letter-spacing:-.02em}
 /* OCR language manager */
 #oLangs{display:flex;flex-direction:column;gap:12px}#oMan{align-self:flex-start}
 dialog:has(.olm){width:min(560px,calc(100vw - 32px))}
+dialog:has(.htt){width:min(980px,calc(100vw - 32px));max-height:calc(100vh - 32px)}
+.htt{max-height:calc(100vh - 200px);overflow:auto;display:flex;flex-direction:column;gap:6px;padding-right:4px}
+.htt h3{margin:10px 0 2px;font:600 13px var(--f-ui)}
+.htt .ln{display:flex;flex-direction:column;gap:2px;padding:4px 0;border-bottom:1px solid var(--line)}
+.htt canvas{max-width:100%;height:auto;align-self:flex-start;background:#fff;border-radius:4px}
+.htt input{font:15px/1.4 var(--f-ui);width:100%;box-sizing:border-box}
+.htt .ln.lo input{border-color:var(--warn,#c80)}
+.htt .ln.ed input{border-color:var(--ok,#2a2)}
 .ol-list{max-height:min(52vh,460px);overflow:auto;border-radius:12px;box-shadow:0 0 0 1px var(--line);overscroll-behavior:contain}
 .ol-h{position:sticky;top:0;z-index:1;padding:8px 12px 6px;font-size:11px;font-weight:600;letter-spacing:.02em;text-transform:uppercase;color:var(--muted);background:var(--solid);border-bottom:1px solid var(--line)}
 .ol-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 8px 7px 12px;border-bottom:1px solid var(--line)}
@@ -1978,10 +1986,12 @@ const TASKS = {
       <label class="chk" id="oFastL"${O.kind === 'hand' ? ' hidden' : ''}><input type="checkbox" id="oFast" ${O.fast ? 'checked' : ''}> Fast (less accurate: no clean-up, lower resolution)</label>
       <label class="chk" id="oBestL"${O.kind === 'hand' ? ' hidden' : ''}><input type="checkbox" id="oBest" ${O.best ? 'checked' : ''}> Most accurate models, for faded or damaged pages (about 5 times bigger download, slower)</label>
       <button class="btn primary" id="oGo">Recognise text</button><div class="prog" hidden id="oPr"><i></i></div><p class="muted small" id="oMsg"></p>
-      ${d.ocrNote && d.ocrNote.bytes === d.bytes ? `<div class="hint" style="margin:0">${d.ocrNote.n ? `Read ${plural(d.ocrNote.words, 'word')}. The engine was unsure of ${plural(d.ocrNote.n, 'word')}; they are marked in Proofread OCR text. <button type="button" class="btn sm" id="oProof" style="margin-top:6px">Proofread</button>` : `Read ${plural(d.ocrNote.words, 'word')}, all with good confidence.`}</div>` : ''}</section>`;
+      ${d.ocrNote && d.ocrNote.bytes === d.bytes ? `<div class="hint" style="margin:0">${d.ocrNote.n ? `Read ${plural(d.ocrNote.words, 'word')}. The engine was unsure of ${plural(d.ocrNote.n, 'word')}; they are marked in Proofread OCR text. <button type="button" class="btn sm" id="oProof" style="margin-top:6px">Proofread</button>` : `Read ${plural(d.ocrNote.words, 'word')}, all with good confidence.`}</div>` : ''}
+      ${d.htrTrain && d.htrTrain.pages.length ? `<div class="hint" style="margin:0">Help the reader learn this hand: correct the lines as written, then export them for training. <button type="button" class="btn sm" id="oTrain" style="margin-top:6px">${svg('edit')}Correct for training…</button></div>` : ''}</section>`;
     bindClose(P);
     $('#oFast', P).onchange = e => { O.fast = e.target.checked; save(); };
     $('#oBest', P).onchange = e => { O.best = e.target.checked; save(); };
+    const tr = $('#oTrain', P); if (tr) tr.onclick = () => htrTrainOpen(d);
     const pf = $('#oProof', P); if (pf) pf.onclick = () => { ED.proof = null; edProofOpen(d.ocrNote.page); if (ED.proof) ED.proof.only = true; };
     $('#oSkip', P).onchange = e => { O.skip = e.target.checked; save(); };
     const opts = (list, v) => list.map(c => `<option value="${esc(c)}"${c === v ? ' selected' : ''}>${esc(ocrName(c))}</option>`).join('');
@@ -10039,7 +10049,7 @@ async function htrPage(d, i, readerId, msg, lim) {
   gaps.sort((a, b) => a - b); const med = (gaps[gaps.length >> 1] || 12) * fy;
   lines = htrOrder(lines);
   if (lim && lines.length > lim) { const st = lines.length / lim; lines = Array.from({ length: lim }, (_, k) => lines[Math.floor((k + .5) * st)]); }
-  const words = [], text = [], lconf = [], all = [], mh = RM.height, pad = RM.pad ?? 16, rtl = !!(htrReaders().find(r => r.id === readerId) || {}).rtl;
+  const words = [], text = [], lconf = [], all = [], geo = [], mh = RM.height, pad = RM.pad ?? 16, rtl = !!(htrReaders().find(r => r.id === readerId) || {}).rtl;
   for (let n = 0; n < lines.length; n++) {
     const l = lines[n]; if (msg) msg(n, lines.length);
     const up = Math.min(isFinite(l.up) ? l.up * fy : med, med * 1.4), dn = Math.min(isFinite(l.dn) ? l.dn * fy : med, med * 1.4);
@@ -10059,12 +10069,13 @@ async function htrPage(d, i, readerId, msg, lim) {
     // ink showing through from the other side and specks read as a line come out unsure and nearly letterless: drop them
     all.push(s ? lc : 0);
     if (!s || lc < HTR_K.minConf || (s.match(/\p{L}/gu) || []).length < 2) continue; text.push(s); lconf.push(lc);
+    { const n8 = Math.max(2, Math.min(12, Math.round(ws / 120))), bx = Array.from({ length: n8 + 1 }, (_, q) => Math.round(xa + mx + (ws - 1 - 2 * mx) * q / n8)); geo.push({ text: s, conf: lc, base: bx.map(x => [x, Math.round(yb(x))]), top, bot }); }
     const toX = t => xa + Math.max(0, Math.min(ws - 1, ((t + .5) * IW / T - pad) * hs / mh));
     let w = null; const flush = () => { if (!w) return; const x0 = toX(w.t0) - 1, x1 = toX(w.t1 + 1) + 1, h = top * .75; const o = vp.convertToPdfPoint(x0, yb(x0)), e = vp.convertToPdfPoint(x1, yb(x1)), u = vp.convertToPdfPoint(x0, yb(x0) - h); words.push({ text: (rtl ? htrRtl(w.t) : w.t).normalize('NFC'), confidence: Math.round(w.p / w.n * 100), q: [o, e, u] }); w = null; };
     for (const x of chars) { if (/\s/.test(x.c)) { flush(); continue; } if (!w) w = { t: '', t0: x.t0, t1: x.t1, p: 0, n: 0 }; w.t += x.c; w.t1 = x.t1; w.p += x.p; w.n++; }
     flush();
   }
-  return { i, vp, words, lines: text, conf: lconf, all };
+  return { i, vp, words, lines: text, conf: lconf, all, geo, scale, W, H };
 }
 function htrPanelHTML(O) {
   const rs = htrReaders(); if (O.reader !== 'auto' && !rs.some(r => r.id === O.reader)) O.reader = 'auto';
@@ -10108,7 +10119,8 @@ async function htrGo(P, d, O, ui) {
   const n = results.reduce((s, r) => s + r.words.length, 0);
   if (!n) { stop('No writing was found on those pages.'); return; }
   const ok = await editBytes(`Handwriting read on ${plural(results.filter(r => r.words.length).length, 'page')}`, async pdf => { const font = ocrFont(pdf); for (const r of results) ocrLayer(pdf, font, r, false); }, 'Adding text layer…');
-  if (ok !== false) { const doubt = results.flatMap(r => r.words.filter(ocrUnsure).map(() => r.i)); d.ocrNote = { bytes: d.bytes, n: doubt.length, page: doubt.length ? Math.min(...doubt) : null, words: n }; d.htrText = results.map(r => ({ i: r.i, lines: r.lines })); if (S.task === 'ocr') renderPanel(); }
+  if (ok !== false) { const doubt = results.flatMap(r => r.words.filter(ocrUnsure).map(() => r.i)); d.ocrNote = { bytes: d.bytes, n: doubt.length, page: doubt.length ? Math.min(...doubt) : null, words: n }; d.htrText = results.map(r => ({ i: r.i, lines: r.lines }));
+    htrTrainKeep(d, results, rid); if (S.task === 'ocr') renderPanel(); }
 }
 
 /* ================= incremental updates for big files ================= */
@@ -10311,6 +10323,86 @@ function htrAbbrWord(w) {
   return did ? pre + out.normalize('NFC') + post : w;
 }
 const htrAbbrLine = s => s.split(/(\s+)/).map(p => /\S/.test(p) ? htrAbbrWord(p) : p).join('');
+
+/* ================= handwriting: correct and export for training ================= */
+// After a handwriting read, each line keeps where it sits on the page and the reader's own text (abbreviations as
+// written). Here the lines are shown one under the other, the picture of the line above its text, to be corrected
+// as written; Export saves the page images and PAGE XML in a zip for the private training repository
+// (dendrito/quire-training, sets/<collection>/round-NN/), which is what kraken's ketos train reads.
+function htrTrainKeep(d, results, rid) {
+  const T = d.htrTrain || { pages: [] };  // pages read again replace their earlier lines
+  for (const r of results) {
+    if (!r.geo || !r.geo.length) continue;
+    const pg = { i: r.i, scale: r.scale, W: r.W, H: r.H, reader: rid, lines: r.geo.map(g => ({ ...g, raw: g.text, fixed: null })) };
+    const k = T.pages.findIndex(p => p.i === r.i); if (k >= 0) T.pages[k] = pg; else T.pages.push(pg);
+  }
+  T.pages.sort((a, b) => a.i - b.i); d.htrTrain = T;
+}
+// the line's picture: the strip between the line above and below, cut from the page image at reading scale
+function htrTrainStrip(img, ln, maxW = 900) {
+  const xs = ln.base.map(p => p[0]), ys = ln.base.map(p => p[1]);
+  const x0 = Math.max(0, Math.min(...xs) - 4), x1 = Math.min(img.width, Math.max(...xs) + 4);
+  const y0 = Math.max(0, Math.min(...ys) - ln.top), y1 = Math.min(img.height, Math.max(...ys) + ln.bot);
+  const w = x1 - x0, h = y1 - y0, k = Math.min(1, maxW / Math.max(1, w), 90 / Math.max(1, h)), c = el('canvas');
+  c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k));
+  const g = c.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(img, x0, y0, w, h, 0, 0, c.width, c.height); return c;
+}
+async function htrTrainOpen(d) {
+  const T = d.htrTrain; if (!T || !T.pages.length) { toast('Read some pages with Handwriting first'); return; }
+  const box = el('div', 'htt'); const n = T.pages.reduce((a, p) => a + p.lines.length, 0);
+  box.innerHTML = `<p class="hint" style="margin:0">Type each line exactly as it is written, abbreviations included (q̄, dta). Empty a line to leave it out. Lines in orange are the ones the reader was least sure of. ${plural(T.pages.length, 'page')}, ${plural(n, 'line')}.</p>`;
+  const go = modal({ title: 'Correct for training', body: box, actions: [{ label: 'Close', value: null }, { label: 'Export for training', value: 'exp', primary: true }] });
+  for (const p of T.pages) {
+    const h = el('h3', '', `Page ${p.i + 1}`); box.append(h);
+    let img = null; try { img = (await renderToCanvas(d, p.i, p.scale)).c; } catch (e) { console.warn(e); }
+    p.lines.forEach((ln, k) => {
+      const row = el('div', 'ln' + (ln.conf < .7 ? ' lo' : '') + (ln.fixed != null && ln.fixed !== ln.raw ? ' ed' : ''));
+      if (img) row.append(htrTrainStrip(img, ln));
+      const inp = el('input', 'inp'); inp.value = ln.fixed != null ? ln.fixed : ln.raw; inp.lang = 'pt'; inp.spellcheck = false; inp.setAttribute('aria-label', `Page ${p.i + 1}, line ${k + 1}`);
+      inp.oninput = () => { ln.fixed = inp.value; row.classList.toggle('ed', inp.value !== ln.raw); };
+      inp.onkeydown = e => { if (e.key === 'Enter' || e.key === 'ArrowDown' || e.key === 'ArrowUp') { const all = [...box.querySelectorAll('input')], j = all.indexOf(inp) + (e.key === 'ArrowUp' ? -1 : 1); if (all[j]) { e.preventDefault(); all[j].focus(); all[j].scrollIntoView({ block: 'nearest' }); } } };
+      row.append(inp); box.append(row);
+    });
+    if (img) img.width = img.height = 0;
+  }
+  if (await go === 'exp') await htrTrainExport(d);
+}
+// PAGE XML (2019 schema) for one page: one region, each line with its outline, baseline and text
+function htrTrainPage(p, name) {
+  const x = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const pts = a => a.map(q => `${Math.max(0, Math.min(p.W - 1, q[0]))},${Math.max(0, Math.min(p.H - 1, q[1]))}`).join(' ');
+  const lines = p.lines.map((ln, k) => ({ ln, k, t: (ln.fixed != null ? ln.fixed : ln.raw).replace(/\s+/g, ' ').trim() })).filter(o => o.t);
+  const L = lines.map(({ ln, k, t }) => {
+    const up = ln.base.map(([a, b]) => [a, b - ln.top]), dn = ln.base.map(([a, b]) => [a, b + ln.bot]).reverse();
+    return `      <TextLine id="l${k + 1}"><Coords points="${pts(up.concat(dn))}"/><Baseline points="${pts(ln.base)}"/><TextEquiv${ln.fixed != null && ln.fixed !== ln.raw ? '' : ' conf="' + ln.conf.toFixed(3) + '"'}><Unicode>${x(t)}</Unicode></TextEquiv></TextLine>`;
+  });
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<PcGts xmlns="http://schema.primaresearch.org/PAGE/gts/pagecontent/2019-07-15">
+  <Metadata><Creator>Quire (reader: ${x(p.reader)})</Creator><Created>${new Date().toISOString()}</Created><LastChange>${new Date().toISOString()}</LastChange></Metadata>
+  <Page imageFilename="${x(name)}" imageWidth="${p.W}" imageHeight="${p.H}">
+    <TextRegion id="r1"><Coords points="0,0 ${p.W - 1},0 ${p.W - 1},${p.H - 1} 0,${p.H - 1}"/>
+${L.join('\n')}
+    </TextRegion>
+  </Page>
+</PcGts>
+`;
+}
+async function htrTrainExport(d) {
+  const T = d.htrTrain; if (!T) return;
+  try {
+    busy('Preparing pages for training…'); await loadScript(JSZIP_URL); const z = new JSZip(); let lines = 0, fixed = 0;
+    for (const p of T.pages) {
+      const stem = `${baseName(d).replace(/[^\w.-]+/g, '_')}-p${String(p.i + 1).padStart(4, '0')}`;
+      const { c } = await renderToCanvas(d, p.i, p.scale); p.W = c.width; p.H = c.height;
+      z.file(stem + '.jpg', await new Promise(r => c.toBlob(r, 'image/jpeg', .92))); c.width = c.height = 0;
+      z.file(stem + '.xml', htrTrainPage(p, stem + '.jpg'));
+      for (const ln of p.lines) { const t = (ln.fixed != null ? ln.fixed : ln.raw).trim(); if (t) { lines++; if (ln.fixed != null && ln.fixed !== ln.raw) fixed++; } }
+    }
+    z.file('README.txt', `Training pages from Quire, ${new Date().toISOString().slice(0, 10)}: ${plural(T.pages.length, 'page')}, ${plural(lines, 'line')} (${fixed} corrected).\nPut these files in the private repository dendrito/quire-training under sets/<collection>/round-NN/, then run "Train a reader".\nThe page images may be under the archive's terms: keep them private.\n`);
+    const blob = await z.generateAsync({ type: 'blob' }); unbusy();
+    await saveFile(`${baseName(d)}-training.zip`, blob);
+  } catch (e) { console.error(e); toast('Export failed: ' + (e.message || e)); } finally { unbusy(); }
+}
 
 /* ================= signature ================= */
 async function signatureDialog() {
